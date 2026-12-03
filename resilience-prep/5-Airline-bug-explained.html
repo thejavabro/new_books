@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Airline Bug Explained</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning: a beginner-friendly technical explainer
+   IDEA the control-room panel from Resilience Lab, now pointed at the airline's flight-search server and its 40 database connections
+   PICTURE a live scene: CF's pool of 40 connections wired through the virtual IP to DB 1 / DB 2; fail over and watch the pool leak dry
+   COLOUR steel panel ground, near-black ink, alarm red for leaks and errors, signal green for healthy, blue for in use
+   TYPE Inter Tight 700 display + Inter text + JetBrains Mono for code and logs
+   LAYOUT laptop: title strip, then the scene wide with its readout at right; steps as four drawn cards; code stepper code-left, story-right. phone: everything stacks, scene first */
+:root{color-scheme:light;--bg:#ffffff;--panel:#eef1f4;--steel:#d5dbe0;--ink:#0b0d0f;--muted:#47515b;--line:#c3cbd2;--red:#d9221a;--green:#11804a;--amber:#b87400;--blue:#1f5fe0;--slot:#ffffff;--hl:#fff4c2;--codebg:#f6f8fa}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#16191c;--panel:#1e2327;--steel:#262c31;--ink:#f1f3f5;--muted:#a6b0b9;--line:#3a434b;--red:#ff4f42;--green:#38c47c;--amber:#ffb224;--blue:#6b96ff;--slot:#16191c;--hl:#3d3514;--codebg:#1b1f23}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#16191c;--panel:#1e2327;--steel:#262c31;--ink:#f1f3f5;--muted:#a6b0b9;--line:#3a434b;--red:#ff4f42;--green:#38c47c;--amber:#ffb224;--blue:#6b96ff;--slot:#16191c;--hl:#3d3514;--codebg:#1b1f23}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,48px);font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);font-weight:700;margin-bottom:12px}
+h3{font-size:18px;font-weight:600;margin:0 0 6px}
+p{margin:0 0 12px}
+a{color:var(--blue)}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-variant-ligatures:none}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{padding-bottom:20px}
+.top .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:end}
+.lead{color:var(--muted);font-size:17px;max-width:62ch;margin-top:12px}
+nav{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+nav a{text-decoration:none;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;background:var(--panel)}
+nav a:hover{border-color:var(--ink)}
+.steel{background:var(--steel)}
+.alt{background:var(--panel)}
+.sim{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.fig{position:relative;min-height:420px;background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{paint-order:stroke;stroke:var(--bg);stroke-width:4px;font-family:Inter,sans-serif}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px}
+.readout{display:flex;flex-direction:column;gap:12px}
+.big{font-family:"Inter Tight",sans-serif;font-size:30px;font-weight:700;line-height:1.05}
+.note{font-size:14px;color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.stat b{display:block;font-family:"Inter Tight",sans-serif;font-size:28px;font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--muted)}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.seg button{border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);padding:10px 14px;font:500 15px Inter,sans-serif;cursor:pointer;min-height:44px}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.btn{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:10px 14px;font:500 15px Inter,sans-serif;cursor:pointer;min-height:44px}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.danger{background:var(--red);border-color:var(--red);color:#fff}
+.btn:hover,.seg button:hover{outline:2px solid var(--line)}
+.btn:focus-visible,.seg button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:default}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1.5px solid}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.step svg{width:100%;height:auto;display:block;margin-bottom:12px;background:var(--panel);border-radius:8px}
+.step p{font-size:15px}
+.step .k{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:4px}
+.words{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 24px;margin-top:20px}
+.words div{border-top:1px solid var(--line);padding-top:10px}
+.words b{display:block;font-family:"Inter Tight",sans-serif;font-size:16px}
+.words span{font-size:15px;color:var(--muted)}
+.stepper{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+.code{background:var(--codebg);border:1px solid var(--line);border-radius:12px;padding:12px 0;overflow-x:auto;font-size:14px;line-height:1.6}
+.code div{padding:0 14px 0 0;white-space:pre;display:flex}
+.code div .n{width:34px;flex:none;text-align:right;color:var(--muted);padding-right:12px;user-select:none}
+.code div.on{background:var(--hl);box-shadow:inset 4px 0 0 var(--amber)}
+.code div.bad{background:color-mix(in srgb,var(--red) 18%,transparent);box-shadow:inset 4px 0 0 var(--red)}
+.code div.skip{opacity:.35;text-decoration:line-through}
+.code div.done{opacity:.6}
+.story{min-height:100%}
+.story .badge{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;margin-bottom:8px;background:var(--panel)}
+.story .badge.bad{background:var(--red);color:#fff}
+.story .badge.ok{background:var(--green);color:#fff}
+.vars{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+.vars td{border-top:1px solid var(--line);padding:7px 6px;vertical-align:top}
+.vars td:first-child{font-family:"JetBrains Mono",monospace;width:7.5em;color:var(--muted)}
+.prog{font-size:13px;color:var(--muted)}
+.logs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.log pre{background:var(--codebg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12.5px;line-height:1.5;overflow-x:auto;white-space:pre;margin:8px 0}
+.log h3{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tag{font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.tag.y{background:var(--amber);color:#000}.tag.n{background:var(--panel);color:var(--muted);border:1px solid var(--line)}
+.chain{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0}
+.chain span{border:1.5px solid var(--ink);border-radius:10px;padding:8px 12px;font-weight:600;font-size:15px;background:var(--bg)}
+.chain em{font-style:normal;font-size:13px;color:var(--red);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ul.tight{padding-left:20px;margin:0 0 12px}ul.tight li{margin-bottom:6px}
+@media (max-width:1000px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.logs{grid-template-columns:minmax(0,1fr)}.words{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:820px){.sim,.stepper,.two,.top .wrap{grid-template-columns:minmax(0,1fr)}nav{justify-content:flex-start}}
+@media (max-width:560px){.steps,.words{grid-template-columns:minmax(0,1fr)}.fig{min-height:520px}.code{font-size:12.5px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+
+
+
+
+
+
+/* QA */
+.qa{display:flex;flex-direction:column;gap:10px;max-width:880px}
+.qa details{background:var(--bg);border:1px solid var(--line);border-radius:12px}
+.qa summary{cursor:pointer;list-style:none;padding:14px 44px 14px 16px;font-weight:600;position:relative;line-height:1.4}
+.qa summary::-webkit-details-marker{display:none}
+.qa summary::after{content:"+";position:absolute;right:16px;top:11px;font:600 20px Inter,sans-serif;color:var(--muted)}
+.qa details[open] summary::after{content:"−"}
+.qa summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:12px}
+.qa .ans{padding:0 16px 14px;border-top:1px solid var(--line);padding-top:12px}
+.qa .ans ul,.qa .ans ol{padding-left:22px;margin:0 0 12px}.qa .ans li{margin-bottom:6px}
+.qa .ans pre{background:var(--codebg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12.5px;line-height:1.5;overflow-x:auto;white-space:pre;margin:0 0 12px}
+.qa .ans>*:last-child{margin-bottom:0}
+.qa code{overflow-wrap:anywhere}
+/* /QA */
+</style>
+
+<header class="band top">
+  <div class="wrap">
+    <div>
+      <h1>How one missing close() grounded an airline</h1>
+      <p class="lead">The Release It! airline case, explained for someone who knows basic Java and nothing about networks. Play with the server below first, then read why each step happens.</p>
+    </div>
+    <nav aria-label="Sections">
+      <a href="#sim">Try it</a><a href="#why">Why connections die</a><a href="#code">Step through the code</a><a href="#logs">Where it was logged</a><a href="#qa">Your questions</a><a href="4-Resilience-Lab.html">Resilience Lab</a><a href="3-Resilience-Digest.html">Digest</a><a href="6-Session-QA.html">All questions</a><a href="8-Sockets-TCP-IP.html">Sockets and TCP/IP</a>
+    </nav>
+  </div>
+</header>
+
+<section class="band steel" id="sim">
+  <div class="wrap">
+    <h2>Fail over the database, then watch 40 connections leak away</h2>
+    <div class="sim">
+      <div>
+        <div class="fig" id="scene" role="img" aria-label="CF server with a pool of 40 database connections, wired through a virtual IP to database 1 or database 2"></div>
+        <div class="controls">
+          <button class="btn primary" id="b1">Run 1 lookup</button>
+          <button class="btn" id="b10">Run 10 lookups</button>
+          <button class="btn danger" id="bf">Fail over the database</button>
+          <button class="btn" id="br">Restart CF</button>
+        </div>
+        <div class="controls">
+          <span class="note">CF's code:</span>
+          <div class="seg" id="mode"><button aria-pressed="true" data-m="leaky">Book's code</button><button aria-pressed="false" data-m="fixed">Fixed code + pool check</button></div>
+        </div>
+        <div class="legend"><span><i style="background:var(--green);border-color:var(--green)"></i>connection to the current database</span><span><i style="background:var(--slot);border-color:var(--amber);border-style:dashed"></i>dead, but CF thinks it's fine</span><span><i style="background:var(--blue);border-color:var(--blue)"></i>in use</span><span><i style="background:var(--red);border-color:var(--red)"></i>leaked: never given back</span></div>
+      </div>
+      <div class="card readout" aria-live="polite">
+        <div><div class="note">Check-in kiosks</div><div class="big" id="kiosk">Working</div></div>
+        <div class="stats">
+          <div class="stat"><b id="sFree">40</b><span>free connections</span></div>
+          <div class="stat"><b id="sStale">0</b><span>dead, look fine</span></div>
+          <div class="stat"><b id="sLeak">0</b><span>leaked</span></div>
+          <div class="stat"><b id="sWait">0</b><span>CF threads waiting for a connection</span></div>
+        </div>
+        <p class="note" id="msg">Press <b>Run 10 lookups</b>: each lookup borrows a connection and hands it back. Then press <b>Fail over the database</b> and run lookups again.</p>
+        <p class="note" style="margin:0">The real pool had 40 connections, like this one. Overnight traffic was light, so it took hours of lookups to drain it.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="why">
+  <div class="wrap">
+    <h2>Why the old connections die without knowing it</h2>
+    <p class="lead" style="margin-top:0">Think of a database connection as a long phone call that never hangs up. Four pictures explain the whole failover.</p>
+    <div class="steps" id="steps"></div>
+    <div class="words">
+      <div><b>Database connection</b><span>An open line between your program and the database. Opening one is slow, so programs keep them open and reuse them.</span></div>
+      <div><b>Connection pool</b><span>A box of connections opened in advance. Code borrows one with <code>getConnection()</code> and gives it back with <code>conn.close()</code>. CF's pool held 40.</span></div>
+      <div><b>Socket / TCP connection</b><span>The phone line underneath. Both computers keep a note that the call is open. If one side forgets, the other only finds out when it tries to talk.</span></div>
+      <div><b>IP address</b><span>A computer's phone number on the network.</span></div>
+      <div><b>Virtual IP</b><span>A forwarding number. Apps call one number, and the operators decide which real server answers: DB 1 or DB 2.</span></div>
+      <div><b>Failover</b><span>Switching the forwarding number to the standby server, here on purpose for maintenance. New calls reach DB 2. Calls already open do not move.</span></div>
+      <div><b>JDBC driver</b><span>The library (Oracle's here) that turns your Java calls into network messages to the database.</span></div>
+      <div><b>IOException → SQLException</b><span>The operating system reports a broken line as an IOException. The driver wraps it in a SQLException, the error your code sees.</span></div>
+      <div><b>Thread dump</b><span>A snapshot of what every thread in a Java program is doing right now. It's how the author found the bug.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="code">
+  <div class="wrap">
+    <h2>Step through the code, one line at a time</h2>
+    <div class="controls" style="margin:0 0 14px">
+      <div class="seg" id="scen">
+        <button aria-pressed="false" data-s="normal">Normal day</button>
+        <button aria-pressed="true" data-s="leak">After failover: book's code</button>
+        <button aria-pressed="false" data-s="twr">After failover: fixed code</button>
+        <button aria-pressed="false" data-s="pool">Fixed + pool check</button>
+      </div>
+    </div>
+    <div class="stepper">
+      <div>
+        <div class="code mono" id="codebox"></div>
+        <div class="controls">
+          <button class="btn" id="cBack">Back</button>
+          <button class="btn primary" id="cNext">Next line</button>
+          <button class="btn" id="cPlay">Play all</button>
+          <span class="prog" id="cProg"></span>
+        </div>
+      </div>
+      <div class="card story" aria-live="polite">
+        <span class="badge" id="cBadge"></span>
+        <h3 id="cTitle"></h3>
+        <p id="cText"></p>
+        <table class="vars"><tbody id="cVars"></tbody></table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="logs">
+  <div class="wrap">
+    <h2>Where it was logged, and where it wasn't</h2>
+    <div class="two">
+      <div>
+        <p>The SQLException happened inside CF's own Java program, in the JDBC driver code running in CF's memory. So any record of it is in <b>CF's app server log</b>. The database log has nothing, because the dead connection never reached a live database.</p>
+        <p>The book doesn't quote any log lines. The author solved it from <b>thread dumps</b>, and the reason is in the timing:</p>
+        <ul class="tight">
+          <li><b>Lookups 1 to 40</b> each threw an exception as they leaked a connection. That's where an error with a stack trace could appear in CF's log, as the server caught the exception and passed an error back to the kiosk.</li>
+          <li><b>Lookup 41 onward</b> threw nothing. Each thread just waited inside <code>getConnection()</code> forever. A thread that is waiting writes no log line, so the logs went quiet just as the outage began. Monitoring stayed green too, because CF's health page used a separate thread pool.</li>
+        </ul>
+        <div class="chain"><span>Kiosk</span><em>no timeout →</em><span>CF server</span><em>no timeout →</em><span>Pool: 0 free</span></div>
+        <p class="note">Every link waited forever on the next, so one leak in CF froze every kiosk and the phone system.</p>
+      </div>
+      <div class="logs" style="grid-template-columns:minmax(0,1fr)">
+        <div class="log card"><h3>CF app server log <span class="tag y">yes, lookups 1–40</span></h3>
+<pre>ERROR [FlightSearch] lookupByCity failed
+java.sql.SQLException: Io exception:
+    Connection reset
+  at oracle.jdbc...Statement.close(..)
+  at FlightSearch.lookupByCity(
+      FlightSearch.java:<b>…</b>)   ← the finally block</pre>
+          <p class="note" style="margin:0">After lookup 40: silence. The CF thread dump shows the story instead: dozens of threads <code>WAITING at MonitoredDataSource.getConnection</code>.</p></div>
+        <div class="log card"><h3>Kiosk server log <span class="tag y">maybe, then silence</span></h3>
+          <p class="note" style="margin:0">The first 40 failures come back to the kiosk server as a remote error (RemoteException) it might log. After that, its threads wait on CF with no timeout, and its thread dump shows them stuck in the remote call.</p></div>
+        <div class="log card"><h3>Database log <span class="tag n">nothing</span></h3>
+          <p class="note" style="margin:0">DB 2 never heard of the old calls, and DB 1's memory of them was wiped by the maintenance hours earlier. No query arrived, so there was nothing to log.</p></div>
+        <p class="note" style="margin:0">Log lines above are illustrative, not quoted from the book.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+
+
+
+
+
+
+<section class="band alt" id="qa">
+  <div class="wrap">
+    <h2>Your questions, answered</h2>
+    <p class="lead" style="margin-top:0">Every question you asked about the airline case, in the order a beginner would want them. Tap one to open it. Questions on other topics from the same day are on <a href="6-Session-QA.html">Your questions, answered</a>.</p>
+    <div class="qa"><details><summary>In the airline case study, what is meant by database failover and manual database failover?</summary><div class="ans"><p><b>Database failover</b> means switching from the main database server to a standby copy, so the database stays available while one server is down. CF's database was a two-server cluster (DB 1 and DB 2) behind one <b>virtual IP address</b>. Failover moves that address from DB 1 to DB 2, and new connections then reach DB 2.</p>
+<p><b>Manual failover</b> is one a person starts on purpose, as a planned change. <b>Automatic failover</b> is when cluster software does it because the primary crashed. The airline ran a manual failover at 23:00 for maintenance. The failover itself worked and monitoring stayed green.</p>
+<p>The outage came from CF's 40 pooled connections, which were still tied to the old server. A cleanup bug leaked one connection per lookup, the pool ran dry, CF's threads hung, and the kiosks (which called CF with no timeout) froze too. Timeouts, a breaker on the kiosk side and bulkheads per caller would have contained it.</p></div></details><details><summary>The case study says log file scraping and URL probing found nothing. Why didn&#x27;t the logs show errors, and what is URL probing?</summary><div class="ans"><p>The logs meant are CF's (and the app servers in front of it). Monitoring scanned them for patterns like ERROR or Exception and found nothing, because <b>nothing was failing, everything was waiting</b>. A thread blocked on an empty pool throws nothing and logs nothing. A hang is much harder to see than a crash: logs record what happened, and in a hang nothing happens.</p>
+<p><b>URL probing</b> is a synthetic health check: a monitor calls a URL such as <code>/health</code> every minute and expects a quick 200 OK. It passed because the probed page didn't need a database connection and, in the book, ran on its own thread pool, so it answered while every real request hung. Like checking a shop is open because the lights are on, while every cashier is frozen.</p>
+<p>That's why good health checks make a light call through the real dependency path (a quick DB query with a timeout), and why you watch metrics like requests completed per minute and threads busy.</p></div></details><details><summary>What does &quot;all check-in kiosks go red, minutes later the IVR servers follow&quot; mean? Was it a dashboard, and what did customers see?</summary><div class="ans"><p>"Go red" is monitoring language: on the airline's operations dashboard each kiosk and IVR server is a status light, and red means not responding. A monitoring tool (an enterprise system such as HP OpenView) polled the devices about every minute and flipped a light to red when the app stopped answering.</p>
+<p>It was <b>not</b> CPU, memory or GPU. The kiosks and the IVR (the automated phone check-in line) both called CF. CF's threads were stuck waiting for database connections, so every call to CF hung. The kiosks had no timeout, so their threads hung too, until each kiosk froze. The IVR ran out of threads the same way a few minutes later. A <b>cascading hang</b>; CPU was probably near idle, because waiting threads use no CPU.</p>
+<p>Customers felt it directly: at peak morning check-in, kiosks froze and the phone line failed, so everyone went to the counters. Queues, delayed flights and lost money followed.</p></div></details><details><summary>Where was the SQLException logged: in the CF server&#x27;s log or the database log?</summary><div class="ans"><p><b>Not the database log.</b> The exception happened inside CF's own Java code (the JDBC driver runs in CF), and the dead connection never reached a live database.</p>
+<p><b>CF's app server log, at most</b>, and only for the first 40 lookups, each of which threw as it leaked a connection, hours before the freeze. Whether it was logged depended on the caller; it may have been reported as a generic error.</p>
+<p><b>The freeze itself left no log at all.</b> From lookup 41 onward, threads simply waited in <code>getConnection()</code>, and a waiting thread writes nothing. The author found it with <b>thread dumps</b> of CF, which showed every thread stuck at <code>getConnection</code>.</p></div></details><details><summary>Was the problem caused by requests that were in flight when the failover happened?</summary><div class="ans"><p>No. The failover ran at 11 PM when it was quiet, and nothing broke at that moment. The cause was the <b>40 connections already sitting in the pool</b>. Each was a TCP link to the old database host. The virtual IP moved, but TCP connections can't move with it, so all 40 went dead, and the pool didn't check them.</p>
+<p>Through the night, each lookup borrowed a dead connection. Creating the statement worked (no network involved). The query and then <code>stmt.close()</code> touched the network and threw, which skipped <code>conn.close()</code>, so the connection leaked. After 40 lookups the pool was empty, and from 5:30 AM every request hung.</p>
+<p><b>Follow-up: but suppose some requests were in flight?</b> They would have failed too, but that's a smaller, separate problem. A request mid-query sees its connection die, gets an error (or hangs until a socket timeout), and that customer retries. It also hits the same bug: the <code>finally</code> block's <code>stmt.close()</code> throws, so its connection leaks a little earlier than the idle ones. The outage came from all 40 pooled connections being dead and each leaking the first time it was used.</p></div></details><details><summary>Before a manual failover, how do teams make sure there are no in-flight requests?</summary><div class="ans"><p>You can't guarantee zero. Teams shrink it to near zero, then make the app cope with the rest:</p>
+<ol><li><b>Pick a quiet time</b>: an announced maintenance window at low traffic (the airline got this right).</li>
+<li><b>Stop new work</b>: maintenance or read-only mode, pause batch jobs, take app servers out of the load balancer.</li>
+<li><b>Drain what's running</b>: DBAs watch <code>pg_stat_activity</code>, <code>SHOW PROCESSLIST</code> or Oracle's <code>v$session</code> until only idle sessions remain, then kill stragglers.</li>
+<li><b>Graceful switchover, not a hard failover</b>: Oracle Data Guard <code>SWITCHOVER</code>, Patroni <code>switchover</code>, RDS reboot-with-failover, so the replica has every committed transaction first.</li>
+<li><b>Reset the app's connections</b>, the step the airline missed: restart the app or flush its pool, or better, have the pool validate connections and cap their lifetime.</li>
+<li><b>Re-enable traffic and smoke test</b> with a real transaction, not just a health URL.</li></ol>
+<p>Anything still in flight gets an error, so transactions must roll back, clients retry, and operations must be idempotent so a retry can't book or charge twice.</p></div></details><details><summary>What is a &quot;lookup&quot;?</summary><div class="ans"><p>One flight search: one call to the book's <code>lookupByCity()</code> method on CF. A kiosk, the phone system or the website asks "show me flights from Boston to Chicago". CF borrows a connection, runs a SQL query, returns the list, then closes the statement and gives the connection back. With the buggy code after failover, each lookup leaked one connection, so 40 flight searches spread over the quiet night used up all 40 connections.</p></div></details><details><summary>Is it right that &quot;overnight traffic was light, so it took hours of lookups to drain the pool&quot;?</summary><div class="ans"><p>Yes. The leak needed only 40 calls to <code>lookupByCity</code>, one leaked connection each. After the 11 PM failover very few people searched flights, so those 40 calls trickled in over several hours. The pool ran dry around 5:30 AM, just as the morning rush began, which is why nothing looked wrong right after the change. From 11 PM to 5:30 AM is about <b>6 and a half hours</b> (an earlier reply said "about two hours"; that was wrong).</p></div></details><details><summary>In the simulator, what does &quot;N CF threads waiting for a connection&quot; mean? With a healthy database the number never went back to 0.</summary><div class="ans"><p>N is the number of CF request threads that asked the pool for a connection while all 40 were busy. Each sits inside <code>getConnection()</code> until one comes back, like N people queuing for 40 phone lines. Each is also one frozen kiosk request.</p>
+<p>The number not dropping was a <b>bug in the page</b>, now fixed. A real pool hands each returned connection to the longest-waiting thread. Now:</p>
+<ul><li><b>Healthy database, either code:</b> waiters are served one by one and N drops to 0.</li>
+<li><b>After failover, book's code:</b> connections leak instead of returning. Once all 40 have leaked nothing can free the waiters, so N stays up and the kiosks show Frozen. That's the real outage.</li>
+<li><b>After failover, fixed code:</b> the pool replaces dead connections, so N drains to 0, and any thread waiting over 2 seconds gets a quick error.</li></ul></div></details><details><summary>&quot;stmt.close() tells the server to release this statement&quot;: which server?</summary><div class="ans"><p>The <b>database server</b> (Oracle), at the other end of connection #7. When CF runs a statement, the database keeps resources for it on its side: the parsed SQL, an open cursor, the result set. <code>stmt.close()</code> makes the JDBC driver (inside CF) send a message saying "I'm done, free those".</p>
+<p>After failover, that message goes down the old TCP link to the database host from before the failover, which no longer knows this connection. The send fails with an IOException, and the Oracle driver wraps it as a SQLException. That's the exception that skips <code>conn.close()</code>.</p></div></details><details><summary>&quot;Exception ① is lost too: Java throws ② in its place.&quot; What are ① and ②?</summary><div class="ans"><ul><li><b>①</b> is the first SQLException, thrown by <b>the query</b> inside <code>try</code>: the flight search goes down the dead line and the network write fails.</li>
+<li><b>②</b> is the second SQLException, thrown by <b><code>stmt.close()</code></b> in <code>finally</code>, for the same reason.</li></ul>
+<p>Java's rule: if a <code>finally</code> block throws while an exception is already on its way out, <b>the new exception replaces the old one</b>. ① is silently discarded and only ② reaches the caller, which is why the original query failure never showed. And because ② left <code>finally</code> early, <code>conn.close()</code> never ran.</p></div></details><details><summary>With try-with-resources, &quot;Java attaches ② to ① as a suppressed exception&quot;. Does that mean ① is discarded like before?</summary><div class="ans"><p>No, the opposite. <b>① is kept</b> and thrown to the caller; ② is stored inside it as a "suppressed" side note ("also, closing the statement failed").</p>
+<ul><li><b>Old try/finally:</b> ② replaces ①; the real cause is lost.</li>
+<li><b>Try-with-resources:</b> ① is thrown, ② is attached. Read it with <code>e.getSuppressed()</code>; a stack trace prints it automatically.</li></ul>
+<pre>java.sql.SQLException: IO Error: Connection reset      ← ①, the real cause
+    at ...lookupByCity(...)
+    Suppressed: java.sql.SQLException: Closed Connection ← ②
+        at ...Statement.close(...)</pre>
+<p>Java closes each resource in its own protected step, so a failure closing the statement can't stop it closing the connection. Nothing leaks.</p></div></details><details><summary>In the fixed code, the broken connection is discarded. Is a new connection then created that points to the new machine?</summary><div class="ans"><p>Yes. When a request borrows dead connection #7:</p>
+<ol><li>The pool tests #7; the test goes down the dead link and fails.</li>
+<li>The pool closes and removes #7 (briefly 39 connections).</li>
+<li>It opens a <b>brand new connection</b> to the address in its config, such as <code>db.airline.com:1521</code> or the virtual IP.</li>
+<li>That address now leads to the <b>new host</b>, because failover moved the virtual IP (or updated DNS).</li>
+<li>The new connection is lent out and later returned; the pool is back to 40.</li></ol>
+<p>The pool never knows which machine it talks to; it just reconnects to the same address. Caveat: if failover works by changing DNS, Java may cache the old answer, so teams set a short DNS cache time (<code>networkaddress.cache.ttl</code>).</p></div></details><details><summary>If the code uses try-with-resources, are the pool settings (testOnBorrow, maxWait) still needed?</summary><div class="ans"><p>Not strictly, but you still want them. Each fixes a different problem:</p>
+<ul><li><b>Try-with-resources fixes the leak</b>, so no hang. But after failover the pool is still full of dead connections, so lookups fail with errors until they're replaced. A simple pool might even lend the same dead one again; smarter pools like HikariCP evict a connection after a fatal error, so each dead one costs one failed request.</li>
+<li><b><code>setTestOnBorrow(true)</code> stops those errors</b>: dead connections are replaced before a customer uses them.</li>
+<li><b><code>setMaxWait(2000)</code> is a safety net</b> for any other cause of an empty pool: a slow database, a traffic spike, a leak elsewhere.</li></ul>
+<p>In practice you use all three.</p></div></details><details><summary>Kiosk → no timeout → CF → no timeout → pool 0 free. What if CF had a timeout configured when calling the database?</summary><div class="ans"><p>It depends which timeout. CF's threads weren't stuck <i>talking</i> to the database; they were stuck <i>waiting for the pool</i>.</p>
+<ul><li><b>A query or socket timeout</b> (<code>stmt.setQueryTimeout()</code>, the driver's read timeout) <b>would not have helped.</b> These start only once a thread has a connection, and the stuck threads never got one.</li>
+<li><b>A pool checkout timeout</b> (<code>maxWait</code>) <b>would have changed a lot</b>: <code>getConnection()</code> throws after 2 s, CF threads are freed, kiosks get a quick error instead of hanging (so they stay up and can say "please see an agent"), and "connection pool exhausted" errors appear in logs and alerts.</li></ul>
+<p>Flight lookups would still fail until the pool was fixed (for example by restarting CF). The timeout turns a silent, spreading hang into a loud, contained failure; it doesn't fix the leak. Hence try-with-resources plus test-on-borrow as well.</p></div></details><details><summary>Explain pool.setTestOnBorrow(true) and pool.setMaxWait(2000).</summary><div class="ans"><p>Two pool safety settings, set once at startup, that apply to every <code>getConnection()</code>.</p>
+<p><b><code>setTestOnBorrow(true)</code>: check before lending.</b> The pool quickly tests the connection (a tiny query like <code>SELECT 1 FROM DUAL</code> or JDBC's <code>isValid()</code>). If it fails, the pool throws it away, opens a fresh one (which after failover reaches the new host) and lends that. In the airline case all 40 dead connections would have been quietly replaced on first use. Cost: one tiny round-trip per borrow.</p>
+<p><b><code>setMaxWait(2000)</code>: never wait more than 2 seconds.</b> If the pool is empty, <code>getConnection()</code> waits up to 2,000 ms, then throws instead of blocking forever. Many pools default to "wait forever", which is exactly how CF's threads got stuck. Requests fail fast, kiosks show "try again", threads stay free and the error reaches logs and alerts.</p>
+<p>The first stops the leak from starting; the second stops any pool exhaustion from becoming a total hang.</p></div></details><details><summary>How does HikariCP make the connection check cheaper?</summary><div class="ans"><ol><li><b>Skips the check if the connection was used very recently.</b> If it came back less than about 500 ms ago, Hikari lends it untested (internal setting <code>aliveBypassWindowMs</code>). On a busy system most borrows fall in this window.</li>
+<li><b>Uses a lighter test.</b> Instead of SQL like <code>SELECT 1</code>, it calls <code>connection.isValid()</code>, which many drivers (Oracle, PostgreSQL) implement as a protocol-level ping: no parsing or planning, just "I'm here".</li>
+<li><b>Moves checking off the request path.</b> <code>keepaliveTime</code>: a background thread pings idle connections every few minutes and replaces dead ones while no customer waits. <code>maxLifetime</code>: every connection is retired after a set age (30 minutes by default).</li></ol>
+<p>In the airline case, <code>maxLifetime</code> alone would have flushed all 40 dead connections within 30 minutes of the 11 PM failover, long before 5:30 AM.</p></div></details><details><summary>Is there a property for the lighter test?</summary><div class="ans"><p>Yes, but in HikariCP the light test is what you get when you <b>don't</b> set it:</p>
+<ul><li><b><code>connectionTestQuery</code></b>: leave unset and Hikari uses <code>isValid()</code>. Set it (e.g. <code>SELECT 1 FROM DUAL</code>) and it runs that SQL instead. Hikari recommends leaving it unset unless your driver is pre-JDBC4.</li>
+<li><b><code>validationTimeout</code></b>: how long the check may take before the connection counts as dead (default 5000 ms, minimum 250 ms).</li></ul>
+<p>In Spring Boot <code>application.properties</code>:</p>
+<pre>spring.datasource.hikari.connection-test-query=   # leave unset to use isValid()
+spring.datasource.hikari.validation-timeout=3000
+spring.datasource.hikari.keepalive-time=120000
+spring.datasource.hikari.max-lifetime=1800000
+spring.datasource.hikari.connection-timeout=2000  # Hikari's version of maxWait</pre>
+<p>The ~500 ms skip window can only be changed with the system property <code>com.zaxxer.hikari.aliveBypassWindowMs</code>; most teams never touch it.</p></div></details><details><summary>Is there no way to apply a timeout in EJB?</summary><div class="ans"><p>There are ways, but <b>EJB has no simple "timeout this call" setting</b>, especially in the EJB 2 world of the case study. Timeouts are applied per layer, mostly vendor-specific, and default to "wait forever".</p>
+<ol><li><b>Pool checkout timeout</b> (most important here): how long <code>getConnection()</code> waits. WebLogic <i>Connection Reserve Timeout</i>, JBoss/WildFly <code>blocking-timeout-millis</code>, HikariCP <code>connectionTimeout</code>. CF threads would have failed fast.</li>
+<li><b>Client-side remote call timeout</b> for kiosks and IVR calling CF over RMI/IIOP: WebLogic <code>weblogic.jndi.requestTimeout</code>, <code>weblogic.rmi.clientTimeout</code>, plus ORB or socket read timeouts. Kiosks would have given up instead of freezing.</li>
+<li><b>JDBC query timeout</b>: <code>stmt.setQueryTimeout(seconds)</code> and driver socket timeouts. Helps with a slow database, not an empty pool.</li>
+<li><b>Transaction timeout</b> (WebLogic <code>trans-timeout-seconds</code>, JBoss <code>@TransactionTimeout</code>). Caveat: usually only marks the transaction for rollback; it doesn't interrupt a waiting thread.</li>
+<li><b>EJB 3.1+</b>: <code>@Asynchronous</code> with <code>future.get(2, TimeUnit.SECONDS)</code>; <code>@AccessTimeout</code> for singleton locks; MicroProfile Fault Tolerance <code>@Timeout</code>, <code>@CircuitBreaker</code>, <code>@Bulkhead</code>.</li></ol>
+<p>The book's point: every call that crosses a network or waits for a resource needs a timeout, and the defaults were infinite.</p></div></details></div>
+  </div>
+</section>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- Live scene ---------- */
+const N = 40;
+let st;
+function fresh(){ if (st) st.waiters.forEach(w => clearTimeout(w.timer)); st = {db:1, mode:st ? st.mode : 'leaky', slots:Array.from({length:N}, () => ({s:'idle', dead:false})), leaked:0, wait:0, waiters:[], toks:[]}; }
+fresh();
+const scene = $('#scene');
+let G = null;
+
+function draw(){
+  const W = scene.clientWidth, H = scene.clientHeight, narrow = W < 560;
+  const pad = 16;
+  let cf, sign, dbs;
+  if (!narrow){
+    cf = {x:pad, y:pad, w:W*0.52, h:H-2*pad};
+    sign = {x:W*0.655, y:H/2};
+    dbs = [{x:W*0.885, y:H*0.27}, {x:W*0.885, y:H*0.73}];
+  } else {
+    cf = {x:pad, y:pad, w:W-2*pad, h:H*0.56};
+    sign = {x:W/2, y:H*0.72};
+    dbs = [{x:W*0.22, y:H*0.89}, {x:W*0.78, y:H*0.89}];
+  }
+  const cols = 8, rows = 5;
+  const gx = cf.x+16, gy = cf.y+46, gw = cf.w-32, gh = cf.h-62;
+  const cell = Math.min(gw/cols, gh/rows), sz = cell*0.78;
+  const ox = gx + (gw - cell*cols)/2, oy = gy + (gh - cell*rows)/2;
+  const slots = st.slots.map((_, i) => ({x:ox + (i%cols)*cell + cell/2, y:oy + Math.floor(i/cols)*cell + cell/2}));
+  const out = narrow ? {x:cf.x+cf.w/2, y:cf.y+cf.h} : {x:cf.x+cf.w, y:H/2};
+  const act = dbs[st.db-1], old = dbs[2-st.db];
+  const anyDead = st.slots.some(s => s.dead && s.s !== 'leak') || st.slots.some(s => s.s === 'leak');
+  
+  const cyl = (p, label, on) => { const w = narrow ? 74 : Math.min(96, W*0.15), h = narrow ? 44 : 62, e = 9;
+    return `<g><path d="M${p.x-w/2} ${p.y-h/2+e}v${h-2*e}a${w/2} ${e} 0 0 0 ${w} 0v${-(h-2*e)}" fill="var(--panel)" stroke="${on?'var(--green)':'var(--line)'}" stroke-width="${on?2.5:1.5}"/><ellipse cx="${p.x}" cy="${p.y-h/2+e}" rx="${w/2}" ry="${e}" fill="var(--bg)" stroke="${on?'var(--green)':'var(--line)'}" stroke-width="${on?2.5:1.5}"/><text x="${p.x}" y="${p.y+6}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--ink)">${label}</text><text x="${p.x}" y="${p.y+h/2+18}" text-anchor="middle" font-size="12.5" fill="var(--muted)">${on?'answering':'not answering'}</text></g>`; };
+  const so = narrow ? {x:cf.x+cf.w*0.18, y:cf.y+cf.h} : out, fr = narrow ? 0.25 : 0.5, mid = {x:so.x+(old.x-so.x)*fr, y:so.y+(old.y-so.y)*fr};
+  G = {slots, out, sign, act, old, narrow, mid, so};
+  let s = `<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--green)"/></marker></defs>`;
+  s += `<rect x="${cf.x}" y="${cf.y}" width="${cf.w}" height="${cf.h}" rx="12" fill="var(--panel)" stroke="var(--line)"/>`;
+  s += `<text x="${cf.x+16}" y="${cf.y+28}" font-size="15" font-weight="700" fill="var(--ink)">CF server · connection pool (40)</text>`;
+  if (anyDead) s += `<path d="M${so.x} ${so.y}L${old.x} ${old.y}" stroke="var(--red)" stroke-width="2" stroke-dasharray="6 6" fill="none"/><g transform="translate(${mid.x} ${mid.y})"><circle r="13" fill="var(--bg)" stroke="var(--red)" stroke-width="2"/><path d="M-5 -5L5 5M5 -5L-5 5" stroke="var(--red)" stroke-width="2.5"/></g><text x="${mid.x + (narrow?18:0)}" y="${mid.y + (narrow?-8:-20)}" text-anchor="${narrow?'start':'middle'}" font-size="12.5" fill="var(--red)">old calls: dead</text>`;
+  s += `<path d="M${out.x} ${out.y}L${sign.x} ${sign.y}" stroke="var(--green)" stroke-width="2" fill="none"/><path d="M${sign.x} ${sign.y}L${act.x + (narrow?0:-52)} ${act.y + (narrow?-46:0)}" stroke="var(--green)" stroke-width="2.5" fill="none" marker-end="url(#ar)"/>`;
+  s += `<g><rect x="${sign.x-58}" y="${sign.y-26}" width="116" height="52" rx="10" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="${sign.x}" y="${sign.y-5}" text-anchor="middle" font-size="12.5" fill="var(--muted)">virtual IP</text><text x="${sign.x}" y="${sign.y+14}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--ink)">→ DB ${st.db}</text></g>`;
+  s += cyl(dbs[0], 'DB 1', st.db === 1) + cyl(dbs[1], 'DB 2', st.db === 2);
+  st.slots.forEach((c, i) => { const p = slots[i]; let f = 'var(--green)', k = 'var(--green)', da = '';
+    if (c.s === 'use'){ f = 'var(--blue)'; k = 'var(--blue)'; }
+    else if (c.s === 'leak'){ f = 'var(--red)'; k = 'var(--red)'; }
+    else if (c.dead){ f = 'var(--slot)'; k = 'var(--amber)'; da = ' stroke-dasharray="4 3"'; }
+    s += `<rect x="${p.x-sz/2}" y="${p.y-sz/2}" width="${sz}" height="${sz}" rx="${sz*0.18}" fill="${f}" stroke="${k}" stroke-width="2"${da}/>`;
+    if (c.dead && c.s === 'idle') s += `<circle cx="${p.x+sz*0.22}" cy="${p.y-sz*0.22}" r="${Math.max(2.5, sz*0.08)}" fill="var(--green)"/>`;
+  });
+  s += `<g id="tk"></g>`;
+  scene.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}">${s}</svg>`;
+}
+const ro = new ResizeObserver(draw); ro.observe(scene);
+
+function readout(){
+  const free = st.slots.filter(s => s.s === 'idle').length;
+  $('#sFree').textContent = free;
+  $('#sStale').textContent = st.slots.filter(s => s.s === 'idle' && s.dead).length;
+  $('#sLeak').textContent = st.leaked;
+  $('#sWait').textContent = st.wait;
+  const k = $('#kiosk');
+  const frozen = st.wait > 0 && st.slots.every(s => s.s === 'leak');
+  k.textContent = frozen ? 'Frozen' : st.wait > 0 ? 'Slow: callers queuing' : (st.leaked > 0 ? 'Working, for now' : 'Working');
+  k.style.color = frozen ? 'var(--red)' : (st.wait > 0 || st.leaked > 0) ? 'var(--amber)' : 'var(--green)';
+}
+function say(h){ $('#msg').innerHTML = h; }
+
+function anim(from, to, ok, done){
+  if (reduce || !G){ done(); return; }
+  const g = scene.querySelector('#tk'); if (!g){ done(); return; }
+  const dot = document.createElementNS(NS, 'circle'); dot.setAttribute('r', 6);
+  dot.setAttribute('fill', ok ? 'var(--blue)' : 'var(--red)'); g.appendChild(dot);
+  const pts = ok ? [from, G.out, G.sign, G.act] : [from, G.so, G.mid];
+  const t0 = performance.now(), dur = 700;
+  const step = now => { let t = Math.max(0, Math.min(1, (now-t0)/dur)), seg = t*(pts.length-1), i = Math.min(pts.length-2, Math.floor(seg)), f = seg - i;
+    const a = pts[i], b = pts[i+1]; dot.setAttribute('cx', a.x + (b.x-a.x)*f); dot.setAttribute('cy', a.y + (b.y-a.y)*f);
+    if (t < 1) requestAnimationFrame(step); else { dot.remove(); done(); } };
+  requestAnimationFrame(step);
+}
+
+function syncWait(){ st.wait = st.waiters.length; }
+// A connection came back to the pool: hand it straight to the longest-waiting thread, if any.
+function release(i){
+  st.slots[i].s = 'idle';
+  if (st.waiters.length){ const w = st.waiters.shift(); clearTimeout(w.timer); syncWait(); useSlot(i, true); }
+  else { draw(); readout(); }
+}
+function useSlot(i, wasWaiting){
+  const c = st.slots[i]; c.s = 'use'; draw(); readout();
+  const p = G.slots[i], pre = wasWaiting ? 'A waiting thread finally got a connection. ' : '';
+  if (!c.dead){
+    anim(p, null, true, () => { release(i); if (!st.wait) say(pre + 'Lookup worked. The connection went back into the pool for the next caller.'); else say(pre + `Lookup worked and the connection went straight to the next waiting thread. ${st.wait} still waiting.`); });
+  } else if (st.mode === 'leaky'){
+    anim(p, null, false, () => { c.s = 'leak'; st.leaked++; draw(); readout();
+      say(`${pre}This connection was dead. The query failed, then <b>stmt.close()</b> threw a second exception, so <b>conn.close()</b> never ran. Connection #${i+1} is <b>leaked</b>: the pool will never get it back${st.wait ? `, so the ${st.wait} waiting thread${st.wait > 1 ? 's' : ''} lose${st.wait > 1 ? '' : 's'} a chance` : ''}.`); });
+  } else {
+    c.dead = false;
+    anim(p, null, true, () => { release(i); say(pre + 'The pool tested this connection before handing it out, found it dead, threw it away and opened a fresh one to the current database. The lookup worked.'); });
+  }
+}
+function lookup(){
+  const i = st.slots.findIndex(s => s.s === 'idle');
+  if (i >= 0){ useSlot(i, false); return; }
+  if (st.mode === 'leaky'){
+    st.waiters.push({timer:null}); syncWait(); readout();
+    const live = st.slots.filter(s => s.s !== 'leak').length;
+    say(live ? `All 40 connections are busy, so this thread waits in <b>getConnection()</b> for one to come back. If connections keep coming back, waiters are served one by one. ${st.wait} waiting.`
+             : `No connection will ever come back: all 40 are leaked. <b>getConnection()</b> has no time limit, so this thread waits forever, and the kiosk that called it waits too. ${st.wait} stuck.`);
+  } else {
+    const w = {timer:null};
+    w.timer = setTimeout(() => { const k = st.waiters.indexOf(w); if (k >= 0){ st.waiters.splice(k, 1); syncWait(); readout(); say('A thread waited 2 seconds without getting a connection, so <b>getConnection()</b> gave up with a quick error. The kiosk can show a message or retry. Nothing hangs forever.'); } }, 2000);
+    st.waiters.push(w); syncWait(); readout();
+    say(`All connections are busy. This thread waits at most 2 seconds for one. ${st.wait} waiting.`);
+  }
+}
+let busy = 0;
+function runMany(n){ for (let k = 0; k < n; k++) setTimeout(() => { lookup(); }, k*(reduce ? 0 : 160)); }
+$('#b1').onclick = () => runMany(1);
+$('#b10').onclick = () => runMany(10);
+$('#bf').onclick = () => { st.db = st.db === 1 ? 2 : 1; st.slots.forEach(s => { if (s.s !== 'leak') s.dead = true; }); draw(); readout();
+  say(`The virtual IP now points at <b>DB ${st.db}</b>. Every connection in the pool was opened to the other server, so they are all dead, but CF doesn't know yet: they still look connected. Now run lookups.`); };
+$('#br').onclick = () => { fresh(); draw(); readout(); say('Restarting CF throws away every connection and opens 40 fresh ones. That is what fixed the real outage, after about three hours.'); };
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { document.querySelectorAll('#mode button').forEach(x => x.setAttribute('aria-pressed', x === b)); st.mode = b.dataset.m;
+  say(st.mode === 'leaky' ? 'Using the book\'s code: one exception in <b>finally</b> skips <b>conn.close()</b>.' : 'Using the fixed code: every resource is always closed, and the pool tests each connection before lending it.'); });
+readout();
+
+/* ---------- Four-step pictures ---------- */
+const svgBox = inner => `<svg viewBox="0 -12 260 142" aria-hidden="true">${inner}</svg>`;
+const srv = (x, y, t, c) => `<rect x="${x}" y="${y}" width="62" height="40" rx="6" fill="var(--bg)" stroke="${c||'var(--ink)'}" stroke-width="1.5"/><text x="${x+31}" y="${y+25}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)">${t}</text>`;
+const book = (x, y, t, c) => `<rect x="${x}" y="${y}" width="92" height="24" rx="4" fill="var(--panel)" stroke="var(--line)"/><text x="${x+46}" y="${y+16}" text-anchor="middle" font-size="11" fill="${c||'var(--ink)'}">${t}</text>`;
+const STEPS = [
+  ['1 · Before 23:00', 'A connection is a long phone call', 'CF dials the database\'s forwarding number (the virtual IP), which rings DB 1. Both sides write in a notebook: "call #7 is open". The pool keeps 40 such calls open so lookups never wait to dial.',
+    srv(14,20,'CF') + srv(184,20,'DB 1','var(--green)') + srv(184,76,'DB 2','var(--line)') + `<path d="M76 40H184" stroke="var(--green)" stroke-width="3"/>` + book(0,96,'call #7: open') + book(164,-10,'call #7: open')],
+  ['2 · 23:00', 'Failover moves the number, not the calls', 'For maintenance, the virtual IP is switched to DB 2. New calls now ring DB 2. DB 1 is taken down and restarted, so its notebook is wiped.',
+    srv(14,20,'CF') + srv(184,20,'DB 1','var(--line)') + srv(184,76,'DB 2','var(--green)') + `<path d="M76 40H130" stroke="var(--green)" stroke-width="3"/><path d="M130 40Q160 60 184 96" stroke="var(--green)" stroke-width="2" fill="none" stroke-dasharray="5 4"/><text x="100" y="80" font-size="11" fill="var(--muted)">new calls</text>` + book(0,96,'call #7: open')],
+  ['3 · Hours later', 'The old calls are dead, but nobody hung up', 'No server remembers call #7, but nothing told CF. Its notebook still says "open". The call\'s state lives on the two computers, so it can\'t move to DB 2 with the IP address.',
+    srv(14,20,'CF') + srv(184,20,'DB 1','var(--line)') + srv(184,76,'DB 2','var(--green)') + `<path d="M76 40H120M146 40H184" stroke="var(--red)" stroke-width="3" stroke-dasharray="6 5"/><path d="M127 33l12 14M139 33l-12 14" stroke="var(--red)" stroke-width="2.5"/>` + book(0,96,'call #7: open', 'var(--amber)') + book(164,-10,'(no record)','var(--muted)')],
+  ['4 · A lookup arrives', 'CF only finds out when it speaks', '<code>createStatement()</code> checks only CF\'s own notebook, so it succeeds. Running the query sends data down the dead line. When the operating system gives up, it reports an IOException and the driver throws a SQLException. <code>stmt.close()</code> also sends a message ("release statement"), so it throws too.',
+    srv(14,20,'CF','var(--red)') + srv(184,20,'DB 1','var(--line)') + srv(184,76,'DB 2','var(--green)') + `<path d="M76 40H120" stroke="var(--red)" stroke-width="3" stroke-dasharray="6 5"/><circle cx="104" cy="40" r="6" fill="var(--blue)"/><text x="128" y="70" text-anchor="middle" font-size="12" font-weight="600" fill="var(--red)">SQLException</text>` + book(0,96,'call #7: open', 'var(--amber)')]
+];
+$('#steps').innerHTML = STEPS.map(s => `<article class="step card">${svgBox(s[3])}<div class="k">${s[0]}</div><h3>${s[1]}</h3><p style="margin:0">${s[2]}</p></article>`).join('');
+
+/* ---------- Code stepper ---------- */
+const BOOK = [
+  'public List lookupByCity(...) throws SQLException {',
+  '  Connection conn = null;',
+  '  Statement stmt = null;',
+  '  try {',
+  '    conn = connectionPool.getConnection();',
+  '    stmt = conn.createStatement();',
+  '    // do the lookup, return results',
+  '  } finally {',
+  '    if (stmt != null) {',
+  '      stmt.close();',
+  '    }',
+  '    if (conn != null) {',
+  '      conn.close();',
+  '    }',
+  '  }',
+  '}'];
+const FIX = [
+  '// pool settings, set once at startup',
+  'pool.setTestOnBorrow(true); // test before lending',
+  'pool.setMaxWait(2000);      // never wait > 2 s',
+  '',
+  'public List lookupByCity(...) throws SQLException {',
+  '  try (Connection conn = connectionPool.getConnection();',
+  '       Statement stmt = conn.createStatement()) {',
+  '    // do the lookup, return results',
+  '  } // Java closes stmt, then conn, automatically,',
+  '    // even if closing stmt throws',
+  '}'];
+const V = (conn, stmt, free, err) => ({conn, stmt, free, err});
+const SC = {
+  normal: {code:BOOK, steps:[
+    {l:[4], b:'Step', t:'Borrow a connection', x:'<code>getConnection()</code> lends connection #7 from the pool. It is a healthy, open call to the database.', v:V('#7 (healthy)','null','39 of 40','none')},
+    {l:[5], b:'Step', t:'Create a statement', x:'A Statement is the object that will carry your SQL to the database over this connection.', v:V('#7 (healthy)','statement on #7','39 of 40','none')},
+    {l:[6], b:'Step', t:'Run the lookup', x:'The query travels to the database and the results come back. No problems.', v:V('#7 (healthy)','statement on #7','39 of 40','none'), k:'ok'},
+    {l:[7,8,9], b:'Step', t:'finally always runs', x:'Whether the try block worked or threw, Java runs the finally block. Here <code>stmt.close()</code> tells the database to free the statement. It works.', v:V('#7 (healthy)','closed','39 of 40','none')},
+    {l:[11,12], b:'Step', t:'Give the connection back', x:'For a pooled connection, <code>conn.close()</code> doesn\'t hang up. It returns #7 to the pool for the next caller.', v:V('back in pool','closed','40 of 40','none'), k:'ok'},
+    {l:[15], b:'Done', t:'Results returned', x:'Nothing leaked. This is what happened millions of times before the failover.', v:V('back in pool','closed','40 of 40','none'), k:'ok'}]},
+  leak: {code:BOOK, steps:[
+    {l:[4], b:'Step', t:'Borrow a connection', x:'The pool lends #7. It was opened before the failover, so the line is dead, but nothing has noticed. To the pool it looks healthy.', v:V('#7 (dead, looks fine)','null','39 of 40','none')},
+    {l:[5], b:'Surprise', t:'createStatement() still works', x:'To create a statement, the driver only checks its own notebook ("am I connected? yes"). It sends nothing over the network, so it can\'t notice the line is dead.', v:V('#7 (dead, looks fine)','statement on #7','39 of 40','none')},
+    {l:[6], b:'Exception ①', t:'The query hits the dead line', x:'Running the query sends data over the network. Nobody answers. When the operating system gives up, it reports an IOException, and the driver throws <b>SQLException ①</b>. Java jumps straight to finally.', v:V('#7 (dead)','statement on #7','39 of 40','① in flight'), k:'bad'},
+    {l:[8,9], b:'Exception ②', t:'stmt.close() throws too', x:'<code>stmt</code> isn\'t null, so Java calls <code>stmt.close()</code>. Closing makes the Oracle JDBC driver (inside CF) send a message to the <b>database server</b> (the Oracle database at the other end of connection #7) saying "release this statement", so the database can free the memory it set aside for it. Connection #7 was opened to the database host from before the failover, which no longer knows this call. So the message goes out on a dead line, just like the query did. It throws <b>SQLException ②</b>, right here inside finally.', v:V('#7 (dead)','statement on #7','39 of 40','② replaces ①'), k:'bad', bad:[9]},
+    {l:[], skip:[11,12,13], b:'The bug', t:'conn.close() is skipped', x:'An exception thrown inside finally leaves the block immediately, like any exception. The lines after it never run, so <b>#7 is never returned to the pool</b>. Exception ① is lost too: Java throws ② in its place.', v:V('#7 lost forever','—','39 of 40','②'), k:'bad', bad:[9]},
+    {l:[15], b:'Leaked', t:'The method throws, and the pool is one smaller', x:'The caller gets SQLException ②. Connection #7 is neither in use nor in the pool. Repeat this 40 times and the pool is empty.', v:V('leaked','—','39 of 40, forever','② thrown to caller'), k:'bad'},
+    {l:[4], b:'Lookup 41', t:'getConnection() waits forever', x:'No connections are left, and <code>getConnection()</code> has no time limit, so the thread just waits. So does every thread after it. No exception is thrown and no error is logged. The author found these threads in the thread dumps.', v:V('waiting…','—','0 of 40','none: just stuck'), k:'bad', bad:[4]}]},
+  twr: {code:FIX, steps:[
+    {l:[5], b:'Step', t:'Borrow a connection', x:'Same dead connection #7 as before. In try-with-resources, anything opened in the brackets is closed automatically.', v:V('#7 (dead, looks fine)','—','39 of 40','none')},
+    {l:[6], b:'Step', t:'createStatement() still works', x:'Same as before: the driver checks only its own notebook.', v:V('#7 (dead)','statement on #7','39 of 40','none')},
+    {l:[7], b:'Exception ①', t:'The query fails', x:'SQLException ① is thrown. Java now closes the resources in reverse order: stmt first, then conn.', v:V('#7 (dead)','statement on #7','39 of 40','① in flight'), k:'bad'},
+    {l:[8], b:'Exception ②', t:'Closing stmt throws, and Java carries on', x:'<code>stmt.close()</code> throws ② as before. Java attaches ② to ① as a "suppressed" exception and <b>still closes conn</b>.', v:V('#7 (dead)','closed (with ②)','39 of 40','① with ② attached'), k:'bad'},
+    {l:[8,9], b:'Fixed', t:'conn.close() runs', x:'#7 goes back to the pool. The pool sees it is broken and throws it away. Nothing leaks.', v:V('returned, discarded','closed','40 of 40 (refills)','① with ② attached'), k:'ok'},
+    {l:[10], b:'Done', t:'One lookup fails, the system doesn\'t', x:'The caller gets ①, the real cause, with ② attached for debugging. The next lookups get fresh connections.', v:V('—','—','40 of 40','① thrown to caller'), k:'ok'}]},
+  pool: {code:FIX, steps:[
+    {l:[1,5], b:'Pool check', t:'The pool tests before lending', x:'With <code>testOnBorrow</code>, the pool first asks #7 "are you alive?" with a tiny test query. No answer, so it throws #7 away and dials the virtual IP again, which now reaches DB 2.', v:V('fresh #41 to DB 2','—','39 of 40','none'), k:'ok'},
+    {l:[6], b:'Step', t:'Create a statement', x:'On a healthy, fresh connection.', v:V('#41 (healthy)','statement on #41','39 of 40','none')},
+    {l:[7], b:'Step', t:'Run the lookup', x:'It works. The user never sees an error.', v:V('#41 (healthy)','statement on #41','39 of 40','none'), k:'ok'},
+    {l:[8,9], b:'Step', t:'Both closed automatically', x:'stmt, then conn, returning #41 to the pool.', v:V('back in pool','closed','40 of 40','none'), k:'ok'},
+    {l:[2], b:'Safety net', t:'And if the pool ever runs dry?', x:'<code>maxWait</code> makes <code>getConnection()</code> give up after 2 seconds with an error instead of waiting forever. CF threads stay free, the kiosks get a fast error, and alerts fire.', v:V('—','—','—','fast timeout, not a hang'), k:'ok'}]}
+};
+let cur = 'leak', ix = 0, playT = null;
+function renderCode(){
+  const sc = SC[cur], s = sc.steps[ix];
+  const doneLines = new Set(); sc.steps.slice(0, ix).forEach(p => p.l.forEach(n => doneLines.add(n)));
+  const skip = new Set(s.skip || []), bad = new Set(s.bad || []), on = new Set(s.l);
+  $('#codebox').innerHTML = sc.code.map((ln, i) => `<div class="${bad.has(i) ? 'bad' : on.has(i) ? 'on' : skip.has(i) ? 'skip' : doneLines.has(i) ? 'done' : ''}"><span class="n">${i+1}</span>${esc(ln) || ' '}</div>`).join('');
+  const b = $('#cBadge'); b.textContent = s.b; b.className = 'badge' + (s.k ? ' ' + s.k : '');
+  $('#cTitle').textContent = s.t; $('#cText').innerHTML = s.x;
+  $('#cVars').innerHTML = [['conn', s.v.conn], ['stmt', s.v.stmt], ['pool free', s.v.free], ['exception', s.v.err]].map(r => `<tr><td>${r[0]}</td><td>${esc(r[1])}</td></tr>`).join('');
+  $('#cProg').textContent = `Step ${ix+1} of ${sc.steps.length}`;
+  $('#cBack').disabled = ix === 0; $('#cNext').disabled = ix === sc.steps.length - 1;
+}
+function stop(){ if (playT){ clearInterval(playT); playT = null; $('#cPlay').textContent = 'Play all'; } }
+$('#cNext').onclick = () => { stop(); if (ix < SC[cur].steps.length - 1){ ix++; renderCode(); } };
+$('#cBack').onclick = () => { stop(); if (ix > 0){ ix--; renderCode(); } };
+$('#cPlay').onclick = () => { if (playT){ stop(); return; } ix = 0; renderCode(); $('#cPlay').textContent = 'Pause';
+  playT = setInterval(() => { if (ix >= SC[cur].steps.length - 1){ stop(); return; } ix++; renderCode(); }, reduce ? 4000 : 3200); };
+document.querySelectorAll('#scen button').forEach(b => b.onclick = () => { stop(); document.querySelectorAll('#scen button').forEach(x => x.setAttribute('aria-pressed', x === b)); cur = b.dataset.s; ix = 0; renderCode(); });
+renderCode();
+}
+</script>
